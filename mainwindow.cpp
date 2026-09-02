@@ -896,7 +896,8 @@ void MainWindow::step() {
 QPointF MainWindow::project(const Vec& x)
 {
     if (dims_ == 3) {
-        return QPointF(center_.x() + x[0] * scale_, center_.y() - x[1] * scale_);
+        // Offset z by 25 to center the Lorenz attractor (z typically ranges 0-50)
+        return QPointF(center_.x() + x[0] * scale_, center_.y() - (x[2] - 25.0) * scale_);
     }
 
     if (dims_ == 2) {
@@ -1849,16 +1850,28 @@ void MainWindow::startCustomImageProcessing()
             100.0
             );
 
+    // const int density =
+    //     customDensitySlider_
+    //         ? customDensitySlider_->value()
+    //         : 50;
+
+    // settings.densityScale =
+    //     1.5 -
+    //     (
+    //         static_cast<double>(density) /
+    //         100.0
+    //         );
+
     const int density =
         customDensitySlider_
             ? customDensitySlider_->value()
-            : 50;
+            : 100;
 
     settings.densityScale =
-        1.5 -
+        2.0 -
         (
             static_cast<double>(density) /
-            100.0
+            200.0 * 1.9
             );
 
     auto resultPoints = std::make_shared<std::vector<QPointF>>();
@@ -2357,11 +2370,17 @@ void MainWindow::applyPointDensityFilter(
     // const double minSpacing =
     //     0.00008 * densityScale;
 
+    // const double maxSpacing =
+    //     0.00025 * densityScale;
+
+    // const double minSpacing =
+    //     0.000008 * densityScale;
+
     const double maxSpacing =
-        0.00025 * densityScale;
+        0.00012 * densityScale;
 
     const double minSpacing =
-        0.000008 * densityScale;
+        0.000002 * densityScale;
 
     std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
         return a.strength > b.strength;
@@ -2437,11 +2456,17 @@ void MainWindow::applyAdaptiveSpatialDistribution(
     // const double minSpacing =
     //     0.0002 * densityScale;
 
+    // const double maxSpacing =
+    //     0.0010 * densityScale;
+
+    // const double minSpacing =
+    //     0.00001 * densityScale;
+
     const double maxSpacing =
-        0.0010 * densityScale;
+        0.00030 * densityScale;
 
     const double minSpacing =
-        0.00001 * densityScale;
+        0.000002 * densityScale;
 
     struct Cell {
         double strengthSum = 0.0;
