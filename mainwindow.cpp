@@ -213,6 +213,31 @@ MainWindow::MainWindow(QWidget* parent)
                         }
                     }
 
+                    // Edge Image drawing animation
+                    if (edgeImageProcessing_) {
+                        if (visualizationWidget_)
+                            visualizationWidget_->update();
+                        return;
+                    }
+
+                    if (edgeImageActive_) {
+                        if (!edgeImageDrawingFinished_) {
+                            edgeImageDrawIndex_ +=
+                                static_cast<std::size_t>(
+                                    edgeImageDrawSpeed_
+                                    );
+
+                            if (edgeImageDrawIndex_ >=
+                                edgeImagePoints_.size()) {
+
+                                edgeImageDrawIndex_ =
+                                    edgeImagePoints_.size();
+
+                                edgeImageDrawingFinished_ = true;
+                            }
+                        }
+                    }
+
                     // Normal dynamical-system simulation
                     for (int i = 0; i < substeps_; ++i) {
                         step();
@@ -239,6 +264,14 @@ MainWindow::~MainWindow()
         delete customImageProcessingThread_;
         customImageProcessingThread_ = nullptr;
     }
+
+    if (edgeImageProcessingThread_) {
+        edgeImageProcessingThread_->requestInterruption();
+        edgeImageProcessingThread_->wait();
+        edgeImageProcessingThread_->disconnect();
+        delete edgeImageProcessingThread_;
+        edgeImageProcessingThread_ = nullptr;
+    }
 }
 
 void MainWindow::createSidebar()
@@ -250,7 +283,7 @@ void MainWindow::createSidebar()
     mainLayout->setSpacing(0);
 
     sidebar_ = new QFrame(centralWidget);
-    sidebar_->setFixedWidth(250);
+    sidebar_->setFixedWidth(320);
 
     sidebar_->setStyleSheet(
         "QFrame#sidebar {"
@@ -323,8 +356,12 @@ void MainWindow::createSidebar()
         );
     sidebarLayout_->addWidget(systemsLabel);
 
+    // Create a horizontal layout for the two image buttons
+    auto* imageButtonsLayout = new QHBoxLayout();
+    imageButtonsLayout->setSpacing(8);
+
     auto* customImageButton = new QPushButton(sidebar_);
-    customImageButton->setText("▧    Custom Image");
+    customImageButton->setText("▧  Points");
     customImageButton->setMinimumHeight(44);
     customImageButton->setCursor(Qt::PointingHandCursor);
 
@@ -352,7 +389,38 @@ void MainWindow::createSidebar()
     connect(customImageButton, &QPushButton::clicked,
             this, &MainWindow::loadCustomImage);
 
-    sidebarLayout_->addWidget(customImageButton);
+    auto* edgeImageButton = new QPushButton(sidebar_);
+    edgeImageButton->setText("◈  Lines");
+    edgeImageButton->setMinimumHeight(44);
+    edgeImageButton->setCursor(Qt::PointingHandCursor);
+
+    edgeImageButton->setStyleSheet(
+        "QPushButton {"
+        "    background-color: transparent;"
+        "    color: #bfc2c7;"
+        "    border: 1px solid transparent;"
+        "    border-radius: 8px;"
+        "    padding: 0px 12px;"
+        "    font-size: 12px;"
+        "    font-weight: 500;"
+        "    text-align: left;"
+        "}"
+        "QPushButton:hover {"
+        "    background-color: #2b2e32;"
+        "    color: #ffffff;"
+        "    border: 1px solid #383b40;"
+        "}"
+        "QPushButton:pressed {"
+        "    background-color: #30343a;"
+        "}"
+        );
+
+    connect(edgeImageButton, &QPushButton::clicked,
+            this, &MainWindow::loadEdgeImage);
+
+    imageButtonsLayout->addWidget(customImageButton);
+    imageButtonsLayout->addWidget(edgeImageButton);
+    sidebarLayout_->addLayout(imageButtonsLayout);
 
     // ---------------------------------------------------------
     // Custom Image processing controls
@@ -649,6 +717,168 @@ void MainWindow::createSidebar()
         customSettingsFrame
         );
 
+    // ---------------------------------------------------------
+    // Edge Image processing controls
+    // ---------------------------------------------------------
+
+    auto* edgeSettingsFrame =
+        new QFrame(sidebar_);
+
+    edgeSettingsFrame->setStyleSheet(
+        "QFrame {"
+        "    background-color: #292b2f;"
+        "    border: 1px solid #36383d;"
+        "    border-radius: 8px;"
+        "}"
+        "QLabel {"
+        "    color: #92969d;"
+        "    font-size: 9px;"
+        "}"
+        "QCheckBox {"
+        "    color: #bfc2c7;"
+        "    font-size: 10px;"
+        "}"
+        );
+
+    auto* edgeSettingsLayout =
+        new QVBoxLayout(edgeSettingsFrame);
+
+    edgeSettingsLayout->setContentsMargins(
+        10, 8, 10, 8
+        );
+
+    edgeSettingsLayout->setSpacing(4);
+
+    auto* edgeSettingsTitle =
+        new QLabel(
+            "EDGE IMAGE SETTINGS",
+            edgeSettingsFrame
+            );
+
+    edgeSettingsTitle->setStyleSheet(
+        "QLabel {"
+        "    color: #ff9800;"
+        "    font-size: 9px;"
+        "    font-weight: 700;"
+        "    letter-spacing: 1px;"
+        "}"
+        );
+
+    edgeSettingsLayout->addWidget(
+        edgeSettingsTitle
+        );
+
+    auto addEdgeSlider =
+        [&](const QString& name,
+            int minimum,
+            int maximum,
+            int value,
+            QSlider*& slider,
+            QLabel*& valueLabel)
+    {
+        auto* row =
+            new QHBoxLayout();
+
+        row->setSpacing(4);
+
+        auto* label =
+            new QLabel(
+                name,
+                edgeSettingsFrame
+                );
+
+        valueLabel =
+            new QLabel(
+                edgeSettingsFrame
+                );
+
+        valueLabel->setAlignment(
+            Qt::AlignRight |
+            Qt::AlignVCenter
+            );
+
+        row->addWidget(label, 1);
+        row->addWidget(valueLabel);
+
+        edgeSettingsLayout->addLayout(
+            row
+            );
+
+        slider =
+            new QSlider(
+                Qt::Horizontal,
+                edgeSettingsFrame
+                );
+
+        slider->setRange(
+            minimum,
+            maximum
+            );
+
+        slider->setValue(
+            value
+            );
+
+        slider->setCursor(
+            Qt::PointingHandCursor
+            );
+
+        slider->setFixedHeight(
+            16
+            );
+
+        edgeSettingsLayout->addWidget(
+            slider
+            );
+
+        return slider;
+    };
+
+    QLabel* edgeThicknessValueLabel = nullptr;
+
+    addEdgeSlider("Line Thickness", 1, 100, 50,
+                  edgeThicknessSlider_, edgeThicknessValueLabel);
+
+    edgeColorCheck_ =
+        new QCheckBox(
+            "Use original image colours",
+            edgeSettingsFrame
+            );
+
+    edgeColorCheck_->setChecked(false);
+
+    edgeSettingsLayout->addWidget(
+        edgeColorCheck_
+        );
+
+    auto updateEdgeThicknessLabel =
+        [edgeThicknessValueLabel](int value)
+    {
+        const double thickness = value / 100.0 * 2.0;
+        edgeThicknessValueLabel->setText(
+            QString::number(thickness, 'f', 1)
+            );
+    };
+
+    connect(edgeThicknessSlider_, &QSlider::valueChanged,
+            this, updateEdgeThicknessLabel);
+
+    connect(edgeColorCheck_, &QCheckBox::toggled,
+            this, [this](bool)
+            {
+                edgeImageBuffer_ = QPixmap();
+                lastEdgeDrawnIndex_ = 0;
+
+                if (visualizationWidget_)
+                    visualizationWidget_->update();
+            });
+
+    updateEdgeThicknessLabel(edgeThicknessSlider_->value());
+
+    sidebarLayout_->addWidget(
+        edgeSettingsFrame
+        );
+
     auto* analysisLabel = new QLabel("ANALYSIS", sidebar_);
     analysisLabel->setStyleSheet(
         "QLabel {"
@@ -817,6 +1047,11 @@ void MainWindow::resetState()
         customImageDrawIndex_ = 0;
         customImageDrawingFinished_ = false;
         customImageAnimationTime_ = 0.0;
+    }
+
+    if (edgeImageActive_) {
+        edgeImageDrawIndex_ = 0;
+        edgeImageDrawingFinished_ = false;
     }
 
     if (dims_ == 3) {
@@ -1145,6 +1380,123 @@ void MainWindow::paintVisualization(QPainter* p, const QRect& rect)
         return;
     }
 
+    // =========================================================
+    // EDGE IMAGE LINE DRAWING MODE
+    // =========================================================
+
+    if (edgeImageActive_ && !edgeImage_.isNull()) {
+        QRect targetRect;
+        QSize imageSize = edgeImage_.size();
+        const double maxWidth = rect.width() * 0.80;
+        const double maxHeight = rect.height() * 0.80;
+
+        const double scaleFactor = std::min(
+            maxWidth / static_cast<double>(imageSize.width()),
+            maxHeight / static_cast<double>(imageSize.height())
+            );
+
+        QSize targetSize(
+            static_cast<int>(imageSize.width() * scaleFactor),
+            static_cast<int>(imageSize.height() * scaleFactor)
+            );
+
+        targetRect = QRect(
+            static_cast<int>(center_.x() - targetSize.width() / 2.0),
+            static_cast<int>(center_.y() - targetSize.height() / 2.0),
+            targetSize.width(),
+            targetSize.height()
+            );
+
+        // Show original image with very low opacity as reference
+        p->save();
+        p->setOpacity(0.05);
+        p->drawImage(targetRect, edgeImage_);
+        p->restore();
+
+        const std::size_t pointCount = std::min(edgeImagePoints_.size(), edgeImagePointStrengths_.size());
+        const std::size_t count = std::min(edgeImageDrawIndex_, pointCount);
+
+        if (count > 0) {
+            // Reset buffer if target size changes or if drawing was restarted
+            if (edgeImageBuffer_.isNull() ||
+                edgeImageBuffer_.size() != targetRect.size() ||
+                edgeImageDrawIndex_ < lastEdgeDrawnIndex_)
+            {
+                edgeImageBuffer_ = QPixmap(targetRect.size());
+                edgeImageBuffer_.fill(Qt::transparent);
+                lastEdgeDrawnIndex_ = 0;
+            }
+
+            // Draw flowing lines like Lorenz attractor
+            if (count > lastEdgeDrawnIndex_) {
+                QPainter bufPainter(&edgeImageBuffer_);
+                bufPainter.setRenderHint(QPainter::Antialiasing, true);
+
+                // Create flowing continuous lines by connecting sequential points
+                const int lineLength = 15; // How many points to connect for each line segment
+
+                for (std::size_t i = lastEdgeDrawnIndex_; i < count; ++i) {
+                    const float strength = edgeImagePointStrengths_[i];
+                    if (strength < 0.01f) continue;
+
+                    const QPointF& point = edgeImagePoints_[i];
+                    const QPointF localPoint(
+                        point.x() * targetRect.width(),
+                        point.y() * targetRect.height()
+                        );
+
+                    // Color based on strength like Lorenz attractor
+                    QColor lineColor;
+                    if (edgeColorCheck_ && edgeColorCheck_->isChecked() && !edgeImage_.isNull()) {
+                        const int px = std::clamp(static_cast<int>(point.x() * edgeImage_.width()), 0, edgeImage_.width() - 1);
+                        const int py = std::clamp(static_cast<int>(point.y() * edgeImage_.height()), 0, edgeImage_.height() - 1);
+                        lineColor = edgeImage_.pixelColor(px, py);
+                    } else {
+                        // Lorenz-like color scheme: blue to cyan based on strength
+                        const double hue = 0.55 + strength * 0.15; // Blue-cyan range
+                        lineColor = QColor::fromHsvF(hue, 0.85, 0.95, 0.85);
+                    }
+
+                    const double visualStrength = std::clamp(static_cast<double>(strength), 0.0, 1.0);
+                    const double lineThickness = 1.0 + visualStrength * 2.0;
+
+                    bufPainter.setPen(QPen(lineColor, lineThickness));
+
+                    // Draw flowing line segments connecting nearby points in sequence
+                    for (int j = 1; j < lineLength && (i + j) < count; ++j) {
+                        const QPointF& nextPoint = edgeImagePoints_[i + j];
+                        const QPointF localNextPoint(
+                            nextPoint.x() * targetRect.width(),
+                            nextPoint.y() * targetRect.height()
+                        );
+
+                        const double dx = localPoint.x() - localNextPoint.x();
+                        const double dy = localPoint.y() - localNextPoint.y();
+                        const double distance = std::sqrt(dx * dx + dy * dy);
+
+                        // Only connect if points are reasonably close (creates flowing effect)
+                        if (distance < targetSize.width() * 0.05) {
+                            bufPainter.drawLine(localPoint, localNextPoint);
+                        }
+                    }
+                }
+
+                lastEdgeDrawnIndex_ = count;
+            }
+
+            p->drawPixmap(targetRect.topLeft(), edgeImageBuffer_);
+        }
+
+        p->setRenderHint(QPainter::Antialiasing, true);
+        p->setPen(QColor(220, 220, 230));
+        p->setFont(QFont("Monospace", 10));
+
+        const std::size_t visibleCount = std::min(edgeImageDrawIndex_, pointCount);
+        p->drawText(10, 20, QString("System: Edge Flow | Points: %1/%2").arg(visibleCount).arg(pointCount));
+
+        return;
+    }
+
     if ((drawMode_ == DrawMode::Trail || drawMode_ == DrawMode::Both) && trail_.size() > 1) {
         for (int i = 1; i < trail_.size(); ++i) {
             double t = double(i) / trail_.size();
@@ -1345,6 +1697,27 @@ void MainWindow::setSystem(int id) {
     customImageDrawingFinished_ = false;
     customImageAnimationTime_ = 0.0;
     customImage_ = QImage();
+
+    // Cancel any in-progress Edge Image analysis
+    if (edgeImageProcessingThread_ &&
+        edgeImageProcessingThread_->isRunning()) {
+
+        ++edgeImageProcessingRequest_;
+        edgeImageProcessingThread_->requestInterruption();
+    }
+
+    edgeImageProcessing_ = false;
+
+    if (edgeThicknessSlider_) edgeThicknessSlider_->setEnabled(true);
+    if (edgeColorCheck_) edgeColorCheck_->setEnabled(true);
+
+    edgeImageActive_ = false;
+    edgeImagePoints_.clear();
+    edgeImageDrawIndex_ = 0;
+    edgeImageBuffer_ = QPixmap();
+    lastEdgeDrawnIndex_ = 0;
+    edgeImageDrawingFinished_ = false;
+    edgeImage_ = QImage();
 
     switch (id) {
     case 1:
@@ -2572,4 +2945,1715 @@ void MainWindow::resizeEvent(QResizeEvent* event)
 {
     QMainWindow::resizeEvent(event);
     formulaNeedsUpdate_ = true;
+}
+
+// =========================================================
+// EDGE-BASED LINE DRAWING IMPLEMENTATION
+// =========================================================
+
+void MainWindow::loadEdgeImage()
+{
+    if (edgeImageProcessingThread_ &&
+        edgeImageProcessingThread_->isRunning()) {
+
+        QMessageBox::information(this, "Processing", "An image is already being processed.");
+        return;
+    }
+
+    QString filename = QFileDialog::getOpenFileName(
+        this, "Open Image for Edge Drawing", QString(), "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
+        );
+
+    if (filename.isEmpty())
+        return;
+
+    QImage image(filename);
+    if (image.isNull()) {
+        QMessageBox::warning(this, "Invalid Image", "Could not load the selected image.");
+        return;
+    }
+
+    edgeImage_ = image.convertToFormat(QImage::Format_RGB32);
+    edgeImageActive_ = true;
+    systemName_ = "Edge Flow";
+    dims_ = 2;
+
+    edgeImagePoints_.clear();
+    edgeImagePointStrengths_.clear();
+
+    edgeImageDrawIndex_ = 0;
+    edgeImageDrawingFinished_ = false;
+
+    trail_.clear();
+    poincarePoints_.clear();
+
+    edgeImageProcessing_ = true;
+
+    edgeImageBuffer_ = QPixmap();
+    lastEdgeDrawnIndex_ = 0;
+
+    if (edgeThicknessSlider_) edgeThicknessSlider_->setEnabled(false);
+    if (edgeColorCheck_) edgeColorCheck_->setEnabled(false);
+
+    simulationStarted_ = true;
+    simulationActive_ = true;
+
+    if (pauseButton_) {
+        pauseButton_->setText(pauseButtonIcon_ + "    Pause");
+    }
+
+    generateEdgeImagePoints();
+}
+
+void MainWindow::generateEdgeImagePoints()
+{
+    startEdgeImageProcessing();
+}
+
+void MainWindow::startEdgeImageProcessing()
+{
+    if (edgeImage_.isNull())
+        return;
+
+    if (edgeImageProcessingThread_ && edgeImageProcessingThread_->isRunning()) {
+        return;
+    }
+
+    const quint64 requestId = ++edgeImageProcessingRequest_;
+    const QImage sourceImage = edgeImage_;
+
+    CustomImageProcessingSettings settings;
+
+    const int quality = customQualitySlider_ ? customQualitySlider_->value() : 10;
+    settings.maxPoints = 25000 + static_cast<int>((quality / 10.0) * (2500000 - 25000));
+    settings.maxProcessingSize = 1200 + static_cast<int>((quality / 10.0) * (3000 - 1200));
+    settings.minPoints = 1000; // Reduced minimum points for edge detection
+
+    // Edge-specific settings (simplified for major edges only)
+    const int thickness = edgeThicknessSlider_ ? edgeThicknessSlider_->value() : 50;
+    edgeSettings_.lineThickness = thickness / 100.0 * 2.0;
+
+    auto resultPoints = std::make_shared<std::vector<QPointF>>();
+    auto resultStrengths = std::make_shared<std::vector<float>>();
+
+    auto* progressDialog = new QProgressDialog("Preparing edge image...", nullptr, 0, 100, this);
+    progressDialog->setWindowTitle("AKSIOMA — Processing Edge Image");
+    progressDialog->setWindowModality(Qt::WindowModal);
+    progressDialog->setAutoClose(false);
+    progressDialog->setAutoReset(false);
+    progressDialog->setMinimumWidth(420);
+    progressDialog->setValue(0);
+    progressDialog->show();
+
+    QPointer<QProgressDialog> dialogGuard(progressDialog);
+    auto progressTimer = std::make_shared<QElapsedTimer>();
+    progressTimer->start();
+
+    QThread* thread = QThread::create(
+        [this, sourceImage, resultPoints, resultStrengths, progressTimer, dialogGuard, settings]()
+        {
+            auto reportProgress = [this, progressTimer, dialogGuard](int progress)
+            {
+                progress = std::clamp(progress, 0, 100);
+
+                QMetaObject::invokeMethod(this, [progressTimer, progress, dialogGuard]() {
+                    if (!dialogGuard) return;
+
+                    dialogGuard->setValue(progress);
+                    const double elapsedSeconds = progressTimer->elapsed() / 1000.0;
+
+                    QString elapsedText;
+                    if (elapsedSeconds < 60.0) {
+                        elapsedText = QString("%1 s").arg(elapsedSeconds, 0, 'f', 1);
+                    } else {
+                        const int minutes = static_cast<int>(elapsedSeconds / 60.0);
+                        const double seconds = elapsedSeconds - minutes * 60.0;
+                        elapsedText = QString("%1 min %2 s").arg(minutes).arg(seconds, 0, 'f', 0);
+                    }
+
+                    QString remainingText = "Calculating...";
+                    if (progress > 0 && progress < 100) {
+                        const double estimatedTotal = elapsedSeconds * 100.0 / static_cast<double>(progress);
+                        const double remainingSeconds = std::max(0.0, estimatedTotal - elapsedSeconds);
+
+                        if (remainingSeconds < 60.0) {
+                            remainingText = QString("%1 s remaining").arg(remainingSeconds, 0, 'f', 1);
+                        } else {
+                            const int minutes = static_cast<int>(remainingSeconds / 60.0);
+                            const double seconds = remainingSeconds - minutes * 60.0;
+                            remainingText = QString("%1 min %2 s remaining").arg(minutes).arg(seconds, 0, 'f', 0);
+                        }
+                    } else if (progress >= 100) {
+                        remainingText = "Complete";
+                    }
+
+                    dialogGuard->setLabelText(
+                        QString("Processing edge image...\n\n%1% complete\nElapsed: %2\n%3")
+                            .arg(progress)
+                            .arg(elapsedText)
+                            .arg(remainingText)
+                        );
+                }, Qt::QueuedConnection);
+            };
+
+            generateEdgeImagePointsWorker(
+                sourceImage,
+                *resultPoints,
+                *resultStrengths,
+                reportProgress,
+                settings
+                );
+        }
+        );
+
+    edgeImageProcessingThread_ = thread;
+
+    connect(thread, &QThread::finished, this, [this, thread, requestId, resultPoints, resultStrengths, dialogGuard]() {
+        if (edgeThicknessSlider_) edgeThicknessSlider_->setEnabled(true);
+        if (edgeColorCheck_) edgeColorCheck_->setEnabled(true);
+
+        if (dialogGuard) {
+            dialogGuard->setValue(100);
+            dialogGuard->setLabelText("Processing complete!");
+            dialogGuard->close();
+            dialogGuard->deleteLater();
+        }
+
+        if (requestId != edgeImageProcessingRequest_) {
+            if (edgeImageProcessingThread_ == thread) {
+                edgeImageProcessingThread_ = nullptr;
+            }
+            thread->deleteLater();
+            return;
+        }
+
+        edgeImagePoints_ = std::move(*resultPoints);
+        edgeImagePointStrengths_ = std::move(*resultStrengths);
+
+        edgeImageProcessing_ = false;
+        edgeImageDrawIndex_ = 0;
+        edgeImageDrawingFinished_ = false;
+
+        if (edgeImagePoints_.size() < 2) {
+            edgeImageActive_ = false;
+            simulationActive_ = false;
+            QMessageBox::warning(this, "No Edges Found", "Could not find enough edges in the image.");
+        } else {
+            simulationStarted_ = true;
+            simulationActive_ = true;
+
+            if (pauseButton_) {
+                pauseButton_->setText(pauseButtonIcon_ + "    Pause");
+            }
+        }
+
+        if (edgeImageProcessingThread_ == thread) {
+            edgeImageProcessingThread_ = nullptr;
+        }
+
+        if (visualizationWidget_)
+            visualizationWidget_->update();
+
+        thread->deleteLater();
+    });
+
+    thread->start();
+}
+
+void MainWindow::generateEdgeImagePointsWorker(
+    const QImage& sourceImage,
+    std::vector<QPointF>& outputPoints,
+    std::vector<float>& outputStrengths,
+    const std::function<void(int)>& progressCallback,
+    const CustomImageProcessingSettings& settings)
+{
+    auto reportProgress =
+        [&](int value)
+    {
+        if (progressCallback) {
+            progressCallback(std::clamp(value, 0, 100));
+        }
+    };
+
+    outputPoints.clear();
+    outputStrengths.clear();
+
+    if (sourceImage.isNull() ||
+        QThread::currentThread()->isInterruptionRequested()) {
+        reportProgress(100);
+        return;
+    }
+
+    const int maxPoints = settings.maxPoints;
+    const int minPoints = settings.minPoints;
+    const int maxProcessingSize = settings.maxProcessingSize;
+
+    const double edgeWeight = settings.edgeWeight;
+    const double textureWeight = settings.textureWeight;
+
+    QImage image =
+        sourceImage.convertToFormat(QImage::Format_Grayscale8);
+
+    if (image.width() > maxProcessingSize ||
+        image.height() > maxProcessingSize) {
+
+        image = image.scaled(
+            maxProcessingSize,
+            maxProcessingSize,
+            Qt::KeepAspectRatio,
+            Qt::SmoothTransformation
+            );
+    }
+
+    if (image.isNull() ||
+        QThread::currentThread()->isInterruptionRequested()) {
+        return;
+    }
+
+    const int width = image.width();
+    const int height = image.height();
+
+    reportProgress(5);
+
+    if (width < 7 || height < 7) {
+        reportProgress(100);
+        return;
+    }
+
+    // =========================================================
+    // 1. MULTI-SCALE EDGE DETECTION
+    // =========================================================
+
+    std::vector<float> fineEdges(
+        static_cast<std::size_t>(width * height),
+        0.0f
+        );
+
+    std::vector<float> mediumEdges(
+        static_cast<std::size_t>(width * height),
+        0.0f
+        );
+
+    std::vector<float> broadEdges(
+        static_cast<std::size_t>(width * height),
+        0.0f
+        );
+
+    std::atomic<float> maxFineAtomic{0.0f};
+    std::atomic<float> maxMediumAtomic{0.0f};
+    std::atomic<float> maxBroadAtomic{0.0f};
+
+    // Fine Sobel
+    parallelForRows(
+        1,
+        height - 1,
+        [&](int startY, int endY)
+        {
+            float localMax = 0.0f;
+
+            for (int y = startY; y < endY; ++y) {
+
+                const uchar* previous =
+                    image.constScanLine(y - 1);
+
+                const uchar* current =
+                    image.constScanLine(y);
+
+                const uchar* next =
+                    image.constScanLine(y + 1);
+
+                for (int x = 1; x < width - 1; ++x) {
+
+                    const int p00 = previous[x - 1];
+                    const int p01 = previous[x];
+                    const int p02 = previous[x + 1];
+
+                    const int p10 = current[x - 1];
+                    const int p12 = current[x + 1];
+
+                    const int p20 = next[x - 1];
+                    const int p21 = next[x];
+                    const int p22 = next[x + 1];
+
+                    const int gx =
+                        -p00
+                        -2 * p10
+                        -p20
+                        +p02
+                        +2 * p12
+                        +p22;
+
+                    const int gy =
+                        -p00
+                        -2 * p01
+                        -p02
+                        +p20
+                        +2 * p21
+                        +p22;
+
+                    const float magnitude =
+                        std::sqrt(
+                            static_cast<float>(
+                                gx * gx + gy * gy
+                                )
+                            );
+
+                    const std::size_t index =
+                        static_cast<std::size_t>(
+                            y * width + x
+                            );
+
+                    fineEdges[index] = magnitude;
+
+                    localMax =
+                        std::max(localMax, magnitude);
+                }
+            }
+
+            float previousMax =
+                maxFineAtomic.load();
+
+            while (
+                localMax > previousMax &&
+                !maxFineAtomic.compare_exchange_weak(
+                    previousMax,
+                    localMax
+                    )
+                ) {
+            }
+        }
+        );
+
+    if (QThread::currentThread()->isInterruptionRequested())
+        return;
+
+    reportProgress(20);
+
+    // Medium edge
+    parallelForRows(
+        2,
+        height - 2,
+        [&](int startY, int endY)
+        {
+            float localMax = 0.0f;
+
+            for (int y = startY; y < endY; ++y) {
+
+                const uchar* current =
+                    image.constScanLine(y);
+
+                for (int x = 2; x < width - 2; ++x) {
+
+                    const float gx =
+                        static_cast<float>(
+                            current[x + 2] -
+                            current[x - 2]
+                            );
+
+                    const float gy =
+                        static_cast<float>(
+                            image.constScanLine(y + 2)[x] -
+                            image.constScanLine(y - 2)[x]
+                            );
+
+                    const float magnitude =
+                        std::sqrt(gx * gx + gy * gy);
+
+                    const std::size_t index =
+                        static_cast<std::size_t>(
+                            y * width + x
+                            );
+
+                    mediumEdges[index] = magnitude;
+
+                    localMax =
+                        std::max(localMax, magnitude);
+                }
+            }
+
+            float previousMax =
+                maxMediumAtomic.load();
+
+            while (
+                localMax > previousMax &&
+                !maxMediumAtomic.compare_exchange_weak(
+                    previousMax,
+                    localMax
+                    )
+                ) {
+            }
+        }
+        );
+
+    if (QThread::currentThread()->isInterruptionRequested())
+        return;
+
+    reportProgress(30);
+
+    // Broad edge
+    parallelForRows(
+        4,
+        height - 4,
+        [&](int startY, int endY)
+        {
+            float localMax = 0.0f;
+
+            for (int y = startY; y < endY; ++y) {
+
+                const uchar* current =
+                    image.constScanLine(y);
+
+                for (int x = 4; x < width - 4; ++x) {
+
+                    const float gx =
+                        static_cast<float>(
+                            current[x + 4] -
+                            current[x - 4]
+                            );
+
+                    const float gy =
+                        static_cast<float>(
+                            image.constScanLine(y + 4)[x] -
+                            image.constScanLine(y - 4)[x]
+                            );
+
+                    const float magnitude =
+                        std::sqrt(gx * gx + gy * gy);
+
+                    const std::size_t index =
+                        static_cast<std::size_t>(
+                            y * width + x
+                            );
+
+                    broadEdges[index] = magnitude;
+
+                    localMax =
+                        std::max(localMax, magnitude);
+                }
+            }
+
+            float previousMax =
+                maxBroadAtomic.load();
+
+            while (
+                localMax > previousMax &&
+                !maxBroadAtomic.compare_exchange_weak(
+                    previousMax,
+                    localMax
+                    )
+                ) {
+            }
+        }
+        );
+
+    if (QThread::currentThread()->isInterruptionRequested())
+        return;
+
+    reportProgress(40);
+
+    const float maxFine =
+        std::max(maxFineAtomic.load(), 0.0001f);
+
+    const float maxMedium =
+        std::max(maxMediumAtomic.load(), 0.0001f);
+
+    const float maxBroad =
+        std::max(maxBroadAtomic.load(), 0.0001f);
+
+    // =========================================================
+    // 2. NORMALIZE
+    // =========================================================
+
+    parallelForRows(
+        0,
+        height,
+        [&](int startY, int endY)
+        {
+            for (int y = startY; y < endY; ++y) {
+
+                std::size_t index =
+                    static_cast<std::size_t>(
+                        y * width
+                        );
+
+                for (int x = 0; x < width; ++x, ++index) {
+
+                    fineEdges[index] =
+                        std::pow(
+                            std::clamp(
+                                fineEdges[index] / maxFine,
+                                0.0f,
+                                1.0f
+                                ),
+                            0.65f
+                            );
+
+                    mediumEdges[index] =
+                        std::pow(
+                            std::clamp(
+                                mediumEdges[index] / maxMedium,
+                                0.0f,
+                                1.0f
+                                ),
+                            0.65f
+                            );
+
+                    broadEdges[index] =
+                        std::pow(
+                            std::clamp(
+                                broadEdges[index] / maxBroad,
+                                0.0f,
+                                1.0f
+                                ),
+                            0.65f
+                            );
+                }
+            }
+        }
+        );
+
+    if (QThread::currentThread()->isInterruptionRequested())
+        return;
+
+    reportProgress(50);
+
+    // =========================================================
+    // 3. COMBINED EDGE MAP
+    // =========================================================
+
+    std::vector<float> edgeStrength(
+        static_cast<std::size_t>(width * height),
+        0.0f
+        );
+
+    parallelForRows(
+        0,
+        height,
+        [&](int startY, int endY)
+        {
+            for (int y = startY; y < endY; ++y) {
+
+                std::size_t index =
+                    static_cast<std::size_t>(
+                        y * width
+                        );
+
+                for (int x = 0; x < width; ++x, ++index) {
+
+                    const double combined =
+                        fineEdges[index] * 0.45 +
+                        mediumEdges[index] * 0.35 +
+                        broadEdges[index] * 0.20;
+
+                    edgeStrength[index] =
+                        static_cast<float>(
+                            std::clamp(
+                                combined,
+                                0.0,
+                                1.0
+                                )
+                            );
+                }
+            }
+        }
+        );
+
+    // =========================================================
+    // 4. TEXTURE MAP
+    // =========================================================
+
+    std::vector<float> textureStrength(
+        static_cast<std::size_t>(width * height),
+        0.0f
+        );
+
+    parallelForRows(
+        4,
+        height - 4,
+        [&](int startY, int endY)
+        {
+            for (int y = startY; y < endY; ++y) {
+
+                for (int x = 4; x < width - 4; ++x) {
+
+                    double sum = 0.0;
+                    double squaredSum = 0.0;
+                    int samples = 0;
+
+                    for (int oy = -4; oy <= 4; oy += 2) {
+
+                        const uchar* scan =
+                            image.constScanLine(y + oy);
+
+                        for (int ox = -4; ox <= 4; ox += 2) {
+
+                            const int value =
+                                scan[x + ox];
+
+                            sum += value;
+                            squaredSum +=
+                                static_cast<double>(
+                                    value * value
+                                    );
+
+                            ++samples;
+                        }
+                    }
+
+                    const double mean =
+                        sum / static_cast<double>(samples);
+
+                    const double variance =
+                        std::max(
+                            0.0,
+                            squaredSum /
+                                    static_cast<double>(samples)
+                                - mean * mean
+                            );
+
+                    const double standardDeviation =
+                        std::sqrt(variance);
+
+                    double texture =
+                        std::clamp(
+                            standardDeviation / 64.0,
+                            0.0,
+                            1.0
+                            );
+
+                    texture =
+                        std::pow(texture, 0.75);
+
+                    textureStrength[
+                        static_cast<std::size_t>(
+                            y * width + x
+                            )
+                    ] =
+                        static_cast<float>(texture);
+                }
+            }
+        }
+        );
+
+    parallelForRows(
+        0,
+        height,
+        [&](int startY, int endY)
+        {
+            for (int y = startY; y < endY; ++y) {
+
+                std::size_t index =
+                    static_cast<std::size_t>(
+                        y * width
+                        );
+
+                for (int x = 0; x < width; ++x, ++index) {
+
+                    const double combined =
+                        textureStrength[index] * 0.75 +
+                        fineEdges[index] * 0.25;
+
+                    textureStrength[index] =
+                        static_cast<float>(
+                            std::clamp(
+                                combined,
+                                0.0,
+                                1.0
+                                )
+                            );
+                }
+            }
+        }
+        );
+
+    // =========================================================
+    // 5. FINAL STRENGTH MAP
+    // =========================================================
+
+    std::vector<float> finalStrength(
+        static_cast<std::size_t>(width * height),
+        0.0f
+        );
+
+    parallelForRows(
+        0,
+        height,
+        [&](int startY, int endY)
+        {
+            for (int y = startY; y < endY; ++y) {
+
+                std::size_t index =
+                    static_cast<std::size_t>(
+                        y * width
+                        );
+
+                for (int x = 0; x < width; ++x, ++index) {
+
+                    const double combined =
+                        edgeStrength[index] * edgeWeight +
+                        textureStrength[index] * textureWeight;
+
+                    finalStrength[index] =
+                        static_cast<float>(
+                            std::clamp(
+                                combined,
+                                0.0,
+                                1.0
+                                )
+                            );
+                }
+            }
+        }
+        );
+
+    // =========================================================
+    // 6. SHADOW EMPHASIS
+    // =========================================================
+
+    if (settings.shadowWeight > 0.0) {
+
+        parallelForRows(
+            0,
+            height,
+            [&](int startY, int endY)
+            {
+                for (int y = startY; y < endY; ++y) {
+
+                    const uchar* scan =
+                        image.constScanLine(y);
+
+                    std::size_t index =
+                        static_cast<std::size_t>(
+                            y * width
+                            );
+
+                    for (int x = 0;
+                         x < width;
+                         ++x, ++index) {
+
+                        const double brightness =
+                            static_cast<double>(
+                                scan[x]
+                                ) / 255.0;
+
+                        const double shadowFactor =
+                            std::pow(
+                                std::clamp(
+                                    1.0 - brightness,
+                                    0.0,
+                                    1.0
+                                    ),
+                                1.15
+                                );
+
+                        const double current =
+                            finalStrength[index];
+
+                        const double boosted =
+                            current +
+                            shadowFactor *
+                                settings.shadowWeight *
+                                (1.0 - current);
+
+                        finalStrength[index] =
+                            static_cast<float>(
+                                std::clamp(
+                                    boosted,
+                                    0.0,
+                                    1.0
+                                    )
+                                );
+                    }
+                }
+            }
+            );
+    }
+
+    if (QThread::currentThread()->isInterruptionRequested())
+        return;
+
+    reportProgress(65);
+
+    // =========================================================
+    // 7. BUILD EDGE MASK
+    //
+    // Unlike the old version, we deliberately preserve the
+    // pixel grid here. We need connectivity information for
+    // contour tracing.
+    // =========================================================
+
+    double threshold =
+        std::clamp(
+            settings.detailThreshold,
+            0.01,
+            0.95
+            );
+
+    const float* strengthData =
+        finalStrength.data();
+
+    std::vector<unsigned char> edgeMask(
+        static_cast<std::size_t>(width * height),
+        0
+        );
+
+    for (int y = 1; y < height - 1; ++y) {
+
+        if (QThread::currentThread()->isInterruptionRequested())
+            return;
+
+        for (int x = 1; x < width - 1; ++x) {
+
+            const std::size_t index =
+                static_cast<std::size_t>(
+                    y * width + x
+                    );
+
+            const float strength =
+                strengthData[index];
+
+            if (strength < threshold)
+                continue;
+
+            // Keep pixels which have meaningful edge support.
+            //
+            // This removes many isolated texture pixels while
+            // preserving actual contour structures.
+            const float left =
+                strengthData[index - 1];
+
+            const float right =
+                strengthData[index + 1];
+
+            const float up =
+                strengthData[index - width];
+
+            const float down =
+                strengthData[index + width];
+
+            const float neighbourMax =
+                std::max(
+                    std::max(left, right),
+                    std::max(up, down)
+                    );
+
+            if (strength >= neighbourMax * 0.72f ||
+                neighbourMax >= threshold) {
+
+                edgeMask[index] = 1;
+            }
+        }
+    }
+
+    reportProgress(72);
+
+    if (QThread::currentThread()->isInterruptionRequested())
+        return;
+
+    // =========================================================
+    // 8. CONNECTED-CONTOUR TRACING
+    //
+    // Every edge pixel becomes part of an ordered path.
+    // This is the important difference from the old point cloud.
+    // =========================================================
+
+    std::vector<unsigned char> visited(
+        static_cast<std::size_t>(width * height),
+        0
+        );
+
+    struct TracePoint
+    {
+        int x = 0;
+        int y = 0;
+        float strength = 0.0f;
+    };
+
+    std::vector<std::vector<TracePoint>> paths;
+
+    paths.reserve(1024);
+
+    // 8-connected neighborhood.
+    static constexpr int dx8[8] =
+        {
+            -1,  0,  1,
+            -1,       1,
+            -1,  0,  1
+        };
+
+    static constexpr int dy8[8] =
+        {
+            -1, -1, -1,
+            0,      0,
+            1,  1,  1
+        };
+
+    auto inside =
+        [&](int x, int y)
+    {
+        return x >= 1 &&
+               x < width - 1 &&
+               y >= 1 &&
+               y < height - 1;
+    };
+
+    auto indexOf =
+        [&](int x, int y) -> std::size_t
+    {
+        return static_cast<std::size_t>(
+            y * width + x
+            );
+    };
+
+    // Find candidate endpoints / junctions first.
+    //
+    // Starting from endpoints makes the resulting paths much
+    // more naturally ordered than simply scanning row-by-row.
+    for (int y = 1; y < height - 1; ++y) {
+
+        if (QThread::currentThread()->isInterruptionRequested())
+            return;
+
+        for (int x = 1; x < width - 1; ++x) {
+
+            const std::size_t startIndex =
+                indexOf(x, y);
+
+            if (!edgeMask[startIndex] ||
+                visited[startIndex]) {
+                continue;
+            }
+
+            int neighbours = 0;
+
+            for (int n = 0; n < 8; ++n) {
+
+                const int nx = x + dx8[n];
+                const int ny = y + dy8[n];
+
+                if (inside(nx, ny) &&
+                    edgeMask[indexOf(nx, ny)]) {
+                    ++neighbours;
+                }
+            }
+
+            // Prefer endpoints and junctions as path starts.
+            if (neighbours > 1)
+                continue;
+
+            std::vector<TracePoint> path;
+
+            int currentX = x;
+            int currentY = y;
+
+            int previousX = -100000;
+            int previousY = -100000;
+
+            while (true) {
+
+                const std::size_t currentIndex =
+                    indexOf(currentX, currentY);
+
+                if (!edgeMask[currentIndex] ||
+                    visited[currentIndex]) {
+                    break;
+                }
+
+                visited[currentIndex] = 1;
+
+                TracePoint point;
+                point.x = currentX;
+                point.y = currentY;
+                point.strength =
+                    finalStrength[currentIndex];
+
+                path.push_back(point);
+
+                int bestX = -1;
+                int bestY = -1;
+
+                float bestScore =
+                    -std::numeric_limits<float>::max();
+
+                for (int n = 0; n < 8; ++n) {
+
+                    const int nx =
+                        currentX + dx8[n];
+
+                    const int ny =
+                        currentY + dy8[n];
+
+                    if (!inside(nx, ny))
+                        continue;
+
+                    if (nx == previousX &&
+                        ny == previousY)
+                        continue;
+
+                    const std::size_t ni =
+                        indexOf(nx, ny);
+
+                    if (!edgeMask[ni] ||
+                        visited[ni])
+                        continue;
+
+                    const float neighbourStrength =
+                        finalStrength[ni];
+
+                    // Prefer stronger edge pixels.
+                    float score =
+                        neighbourStrength * 2.0f;
+
+                    // Prefer continuing in approximately the
+                    // same direction.
+                    if (path.size() >= 2) {
+
+                        const TracePoint& a =
+                            path[path.size() - 2];
+
+                        const TracePoint& b =
+                            path[path.size() - 1];
+
+                        const double oldDX =
+                            static_cast<double>(
+                                b.x - a.x
+                                );
+
+                        const double oldDY =
+                            static_cast<double>(
+                                b.y - a.y
+                                );
+
+                        const double newDX =
+                            static_cast<double>(
+                                nx - b.x
+                                );
+
+                        const double newDY =
+                            static_cast<double>(
+                                ny - b.y
+                                );
+
+                        const double oldLength =
+                            std::sqrt(
+                                oldDX * oldDX +
+                                oldDY * oldDY
+                                );
+
+                        const double newLength =
+                            std::sqrt(
+                                newDX * newDX +
+                                newDY * newDY
+                                );
+
+                        if (oldLength > 0.0 &&
+                            newLength > 0.0) {
+
+                            const double direction =
+                                (
+                                    oldDX * newDX +
+                                    oldDY * newDY
+                                    ) /
+                                (oldLength * newLength);
+
+                            score +=
+                                static_cast<float>(
+                                    direction * 1.5
+                                    );
+                        }
+                    }
+
+                    if (score > bestScore) {
+
+                        bestScore = score;
+                        bestX = nx;
+                        bestY = ny;
+                    }
+                }
+
+                if (bestX < 0)
+                    break;
+
+                previousX = currentX;
+                previousY = currentY;
+
+                currentX = bestX;
+                currentY = bestY;
+            }
+
+            // Ignore tiny fragments.
+            if (path.size() >= 4) {
+                paths.push_back(
+                    std::move(path)
+                    );
+            }
+        }
+    }
+
+    // =========================================================
+    // 9. TRACE REMAINING CLOSED / LOOPED COMPONENTS
+    //
+    // Some contours have no endpoints. Pick the strongest
+    // unvisited pixel and trace them separately.
+    // =========================================================
+
+    while (true) {
+
+        if (QThread::currentThread()->isInterruptionRequested())
+            return;
+
+        int seedX = -1;
+        int seedY = -1;
+
+        float seedStrength = -1.0f;
+
+        for (int y = 1; y < height - 1; ++y) {
+
+            for (int x = 1; x < width - 1; ++x) {
+
+                const std::size_t index =
+                    indexOf(x, y);
+
+                if (!edgeMask[index] ||
+                    visited[index])
+                    continue;
+
+                const float strength =
+                    finalStrength[index];
+
+                if (strength > seedStrength) {
+
+                    seedStrength = strength;
+                    seedX = x;
+                    seedY = y;
+                }
+            }
+        }
+
+        if (seedX < 0)
+            break;
+
+        std::vector<TracePoint> path;
+
+        int currentX = seedX;
+        int currentY = seedY;
+
+        int previousX = -100000;
+        int previousY = -100000;
+
+        while (true) {
+
+            const std::size_t currentIndex =
+                indexOf(currentX, currentY);
+
+            if (!edgeMask[currentIndex] ||
+                visited[currentIndex]) {
+                break;
+            }
+
+            visited[currentIndex] = 1;
+
+            TracePoint point;
+            point.x = currentX;
+            point.y = currentY;
+            point.strength =
+                finalStrength[currentIndex];
+
+            path.push_back(point);
+
+            int bestX = -1;
+            int bestY = -1;
+
+            float bestScore =
+                -std::numeric_limits<float>::max();
+
+            for (int n = 0; n < 8; ++n) {
+
+                const int nx =
+                    currentX + dx8[n];
+
+                const int ny =
+                    currentY + dy8[n];
+
+                if (!inside(nx, ny))
+                    continue;
+
+                if (nx == previousX &&
+                    ny == previousY)
+                    continue;
+
+                const std::size_t ni =
+                    indexOf(nx, ny);
+
+                if (!edgeMask[ni] ||
+                    visited[ni])
+                    continue;
+
+                float score =
+                    finalStrength[ni] * 2.0f;
+
+                if (path.size() >= 2) {
+
+                    const TracePoint& a =
+                        path[path.size() - 2];
+
+                    const TracePoint& b =
+                        path[path.size() - 1];
+
+                    const double oldDX =
+                        static_cast<double>(
+                            b.x - a.x
+                            );
+
+                    const double oldDY =
+                        static_cast<double>(
+                            b.y - a.y
+                            );
+
+                    const double newDX =
+                        static_cast<double>(
+                            nx - b.x
+                            );
+
+                    const double newDY =
+                        static_cast<double>(
+                            ny - b.y
+                            );
+
+                    const double oldLength =
+                        std::sqrt(
+                            oldDX * oldDX +
+                            oldDY * oldDY
+                            );
+
+                    const double newLength =
+                        std::sqrt(
+                            newDX * newDX +
+                            newDY * newDY
+                            );
+
+                    if (oldLength > 0.0 &&
+                        newLength > 0.0) {
+
+                        const double direction =
+                            (
+                                oldDX * newDX +
+                                oldDY * newDY
+                                ) /
+                            (oldLength * newLength);
+
+                        score +=
+                            static_cast<float>(
+                                direction * 1.5
+                                );
+                    }
+                }
+
+                if (score > bestScore) {
+
+                    bestScore = score;
+                    bestX = nx;
+                    bestY = ny;
+                }
+            }
+
+            if (bestX < 0)
+                break;
+
+            previousX = currentX;
+            previousY = currentY;
+
+            currentX = bestX;
+            currentY = bestY;
+        }
+
+        if (path.size() >= 4) {
+            paths.push_back(
+                std::move(path)
+                );
+        }
+    }
+
+    reportProgress(82);
+
+    if (paths.empty()) {
+        reportProgress(100);
+        return;
+    }
+
+    // =========================================================
+    // 10. PATH SIMPLIFICATION
+    //
+    // Remove points which are almost perfectly collinear.
+    // This dramatically reduces redundant points while keeping
+    // the actual shape.
+    // =========================================================
+
+    const double simplifyTolerance =
+        0.75;
+
+    for (auto& path : paths) {
+
+        if (path.size() < 3)
+            continue;
+
+        std::vector<TracePoint> simplified;
+        simplified.reserve(path.size());
+
+        simplified.push_back(path.front());
+
+        for (std::size_t i = 1;
+             i + 1 < path.size();
+             ++i) {
+
+            const TracePoint& a =
+                simplified.back();
+
+            const TracePoint& b =
+                path[i];
+
+            const TracePoint& c =
+                path[i + 1];
+
+            const double abX =
+                static_cast<double>(b.x - a.x);
+
+            const double abY =
+                static_cast<double>(b.y - a.y);
+
+            const double bcX =
+                static_cast<double>(c.x - b.x);
+
+            const double bcY =
+                static_cast<double>(c.y - b.y);
+
+            const double cross =
+                std::abs(
+                    abX * bcY -
+                    abY * bcX
+                    );
+
+            const double length =
+                std::sqrt(
+                    abX * abX +
+                    abY * abY
+                    );
+
+            const double normalizedCross =
+                length > 0.0
+                    ? cross / length
+                    : cross;
+
+            // Preserve corners.
+            if (normalizedCross >
+                simplifyTolerance) {
+
+                simplified.push_back(b);
+            }
+        }
+
+        if (path.size() > 1)
+            simplified.push_back(path.back());
+
+        path.swap(simplified);
+    }
+
+    // =========================================================
+    // 11. ADAPTIVE RESAMPLING
+    //
+    // Keep more points around curves and strong details,
+    // fewer points along straight sections.
+    // =========================================================
+
+    std::vector<std::vector<TracePoint>> resampledPaths;
+    resampledPaths.reserve(paths.size());
+
+    const double baseSpacing =
+        std::max(
+            1.0,
+            1.0 +
+                (1.0 - std::clamp(
+                     settings.densityScale,
+                     0.05,
+                     3.0
+                     )) * 1.5
+            );
+
+    for (const auto& path : paths) {
+
+        if (path.size() < 2)
+            continue;
+
+        std::vector<TracePoint> newPath;
+        newPath.reserve(path.size());
+
+        newPath.push_back(path.front());
+
+        double accumulatedDistance = 0.0;
+
+        for (std::size_t i = 1;
+             i < path.size();
+             ++i) {
+
+            const TracePoint& previous =
+                path[i - 1];
+
+            const TracePoint& current =
+                path[i];
+
+            const double dx =
+                static_cast<double>(
+                    current.x - previous.x
+                    );
+
+            const double dy =
+                static_cast<double>(
+                    current.y - previous.y
+                    );
+
+            const double distance =
+                std::sqrt(
+                    dx * dx +
+                    dy * dy
+                    );
+
+            accumulatedDistance += distance;
+
+            double localSpacing =
+                baseSpacing;
+
+            const double strength =
+                std::clamp(
+                    static_cast<double>(
+                        current.strength
+                        ),
+                    0.0,
+                    1.0
+                    );
+
+            // Strong edges get denser sampling.
+            localSpacing *=
+                1.0 -
+                strength * 0.35;
+
+            // Never allow spacing below 1 pixel.
+            localSpacing =
+                std::max(
+                    1.0,
+                    localSpacing
+                    );
+
+            if (accumulatedDistance >=
+                localSpacing) {
+
+                newPath.push_back(current);
+                accumulatedDistance = 0.0;
+            }
+        }
+
+        if (newPath.back().x !=
+                path.back().x ||
+            newPath.back().y !=
+                path.back().y) {
+
+            newPath.push_back(path.back());
+        }
+
+        if (newPath.size() >= 2) {
+            resampledPaths.push_back(
+                std::move(newPath)
+                );
+        }
+    }
+
+    // =========================================================
+    // 12. SORT CONTOURS
+    //
+    // Strong / long contours are drawn first. This makes the
+    // progressive animation visually much better.
+    // =========================================================
+
+    std::sort(
+        resampledPaths.begin(),
+        resampledPaths.end(),
+        [](const std::vector<TracePoint>& a,
+           const std::vector<TracePoint>& b)
+        {
+            double strengthA = 0.0;
+            double strengthB = 0.0;
+
+            for (const TracePoint& p : a)
+                strengthA += p.strength;
+
+            for (const TracePoint& p : b)
+                strengthB += p.strength;
+
+            const double scoreA =
+                static_cast<double>(a.size()) *
+                    0.65 +
+                strengthA * 2.0;
+
+            const double scoreB =
+                static_cast<double>(b.size()) *
+                    0.65 +
+                strengthB * 2.0;
+
+            return scoreA > scoreB;
+        }
+        );
+
+    // =========================================================
+    // 13. FLATTEN ORDERED PATHS INTO edgeImagePoints_
+    //
+    // The important part:
+    // consecutive points now belong to the same contour.
+    // =========================================================
+
+    std::size_t totalPoints = 0;
+
+    for (const auto& path : resampledPaths)
+        totalPoints += path.size();
+
+    outputPoints.reserve(
+        std::min(
+            totalPoints,
+            static_cast<std::size_t>(maxPoints)
+            )
+        );
+
+    outputStrengths.reserve(
+        std::min(
+            totalPoints,
+            static_cast<std::size_t>(maxPoints)
+            )
+        );
+
+    // We intentionally preserve path order.
+    for (const auto& path : resampledPaths) {
+
+        if (outputPoints.size() >=
+            static_cast<std::size_t>(maxPoints)) {
+            break;
+        }
+
+        for (const TracePoint& point : path) {
+
+            if (outputPoints.size() >=
+                static_cast<std::size_t>(maxPoints)) {
+                break;
+            }
+
+            outputPoints.push_back(
+                QPointF(
+                    static_cast<double>(point.x) /
+                        static_cast<double>(width - 1),
+
+                    static_cast<double>(point.y) /
+                        static_cast<double>(height - 1)
+                    )
+                );
+
+            outputStrengths.push_back(
+                std::clamp(
+                    point.strength,
+                    0.0f,
+                    1.0f
+                    )
+                );
+        }
+    }
+
+    // =========================================================
+    // 14. FALLBACK
+    //
+    // If tracing produced too few points, retain the strongest
+    // original candidates rather than returning an empty image.
+    // =========================================================
+
+    if (static_cast<int>(outputPoints.size()) < minPoints) {
+
+        struct FallbackPoint
+        {
+            QPointF point;
+            float strength;
+        };
+
+        std::vector<FallbackPoint> fallback;
+
+        fallback.reserve(
+            static_cast<std::size_t>(
+                width * height / 4
+                )
+            );
+
+        for (int y = 1; y < height - 1; ++y) {
+
+            for (int x = 1; x < width - 1; ++x) {
+
+                const std::size_t index =
+                    indexOf(x, y);
+
+                const float strength =
+                    finalStrength[index];
+
+                if (strength <
+                    static_cast<float>(
+                        settings.fallbackThreshold
+                        )) {
+                    continue;
+                }
+
+                fallback.push_back(
+                    {
+                        QPointF(
+                            static_cast<double>(x) /
+                                static_cast<double>(width - 1),
+
+                            static_cast<double>(y) /
+                                static_cast<double>(height - 1)
+                            ),
+                        strength
+                    }
+                    );
+            }
+        }
+
+        std::sort(
+            fallback.begin(),
+            fallback.end(),
+            [](const FallbackPoint& a,
+               const FallbackPoint& b)
+            {
+                return a.strength >
+                       b.strength;
+            }
+            );
+
+        const std::size_t target =
+            std::min(
+                static_cast<std::size_t>(maxPoints),
+                fallback.size()
+                );
+
+        outputPoints.clear();
+        outputStrengths.clear();
+
+        outputPoints.reserve(target);
+        outputStrengths.reserve(target);
+
+        for (std::size_t i = 0;
+             i < target;
+             ++i) {
+
+            outputPoints.push_back(
+                fallback[i].point
+                );
+
+            outputStrengths.push_back(
+                fallback[i].strength
+                );
+        }
+    }
+
+    reportProgress(100);
 }

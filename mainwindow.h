@@ -51,7 +51,7 @@ struct Candidate
 
 struct CustomImageProcessingSettings
 {
-    int maxPoints = 1500000;
+    int maxPoints = 2000000;
     int minPoints = 15000;
     int maxProcessingSize = 3000;
 
@@ -88,6 +88,21 @@ public:
         );
 
     void startCustomImageProcessing();
+
+    // Edge-based line drawing mode
+    void loadEdgeImage();
+
+    void generateEdgeImagePoints();
+
+    void generateEdgeImagePointsWorker(
+        const QImage& sourceImage,
+        std::vector<QPointF>& outputPoints,
+        std::vector<float>& outputStrengths,
+        const std::function<void(int)>& progressCallback,
+        const CustomImageProcessingSettings& settings
+        );
+
+    void startEdgeImageProcessing();
 
     void applyPointDensityFilter(
         std::vector<Candidate>& candidates,
@@ -174,7 +189,39 @@ private:
     // Trail for every image particle
     std::vector<std::vector<QPointF>> customImageTrails_;
 
-private:
+    // =========================================================
+    // EDGE-BASED LINE DRAWING MODE
+    // =========================================================
+
+    QImage edgeImage_;
+
+    std::vector<QPointF> edgeImagePoints_;
+    std::vector<float> edgeImagePointStrengths_;
+
+    QThread* edgeImageProcessingThread_ = nullptr;
+
+    bool edgeImageProcessing_ = false;
+
+    quint64 edgeImageProcessingRequest_ = 0;
+
+    bool edgeImageActive_ = false;
+
+    std::size_t edgeImageDrawIndex_ = 0;
+
+    bool edgeImageDrawingFinished_ = false;
+
+    double edgeImageDrawSpeed_ = 520.0;
+
+    QPixmap edgeImageBuffer_;
+    std::size_t lastEdgeDrawnIndex_;
+
+    // Edge detection settings
+    struct EdgeDetectionSettings
+    {
+        double lineThickness = 1.5;
+    };
+
+    EdgeDetectionSettings edgeSettings_;
 
     /*=========================================================
       ENUMS
@@ -398,6 +445,14 @@ private:
     QSlider* customDensitySlider_ = nullptr;
 
     QCheckBox* customColorCheck_ = nullptr;
+
+    /*=========================================================
+      EDGE IMAGE CONTROLS
+      =========================================================*/
+
+    QSlider* edgeThicknessSlider_ = nullptr;
+
+    QCheckBox* edgeColorCheck_ = nullptr;
 
     /*=========================================================
       ACTIONS
